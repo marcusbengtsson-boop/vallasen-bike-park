@@ -1,10 +1,155 @@
-import { Map, Marker, setWorkerUrl } from "maplibre-gl";
+import { Map, Marker, addProtocol, setWorkerUrl } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "./style.css";
 
 setWorkerUrl(new URL(workerUrl, window.location.href).href);
 
+const LANTMATERIET_ATTRIBUTION = "© Lantmäteriet (CC BY 4.0)";
+const GLOBAL_DEM_MAXZOOM = 15;
+const DEM_TILE_CACHE = new globalThis.Map();
+let LOCAL_DEM_RANGES = {
+  12: { x: [2196, 2197], y: [1267, 1267] },
+  13: { x: [4393, 4394], y: [2534, 2535] },
+  14: { x: [8787, 8789], y: [5069, 5071] },
+  15: { x: [17574, 17578], y: [10139, 10143] },
+  16: { x: [35148, 35157], y: [20278, 20287] },
+};
+
+async function loadTerrainMeta() {
+  try {
+    const res = await fetch("/data/terrain-meta.json");
+    if (!res.ok) return;
+    const meta = await res.json();
+    if (!meta?.tile_ranges) return;
+    const next = {};
+    for (const [zoom, range] of Object.entries(meta.tile_ranges)) {
+      next[Number(zoom)] = { x: range.x, y: range.y };
+    }
+    LOCAL_DEM_RANGES = next;
+  } catch {
+    /* keep bundled tile ranges */
+  }
+}
+
+function localDemTile(z, x, y) {
+  const range = LOCAL_DEM_RANGES[z];
+  return !!range && x >= range.x[0] && x <= range.x[1] && y >= range.y[0] && y <= range.y[1];
+}
+
+function parentDemTile(z, x, y) {
+  let zoom = z;
+  let tileX = x;
+  let tileY = y;
+  while (zoom > GLOBAL_DEM_MAXZOOM) {
+    zoom -= 1;
+    tileX >>= 1;
+    tileY >>= 1;
+  }
+  return { z: zoom, x: tileX, y: tileY };
+}
+
+function globalDemUrl(z, x, y) {
+  const tile = parentDemTile(z, x, y);
+  return `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${tile.z}/${tile.x}/${tile.y}.png`;
+}
+
+function isPng(buffer) {
+  const bytes = new Uint8Array(buffer);
+  return bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+}
+
+function makeCanvas(width, height) {
+  if (typeof OffscreenCanvas === "function") return new OffscreenCanvas(width, height);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+async function canvasPngBuffer(canvas) {
+  if (typeof canvas.convertToBlob === "function") {
+    const blob = await canvas.convertToBlob({ type: "image/png" });
+    return blob.arrayBuffer();
+  }
+  const blob = await new Promise((resolve, reject) => {
+    canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("DEM PNG"))), "image/png");
+  });
+  return blob.arrayBuffer();
+}
+
+async function overzoomTerrarium(parentBuffer, z, x, y) {
+  const parent = parentDemTile(z, x, y);
+  const scale = 2 ** (z - parent.z);
+  const quadX = ((x % scale) + scale) % scale;
+  const quadY = ((y % scale) + scale) % scale;
+  const bitmap = await createImageBitmap(new Blob([parentBuffer], { type: "image/png" }));
+  const srcCanvas = makeCanvas(bitmap.width, bitmap.height);
+  const srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true });
+  srcCtx.drawImage(bitmap, 0, 0);
+  bitmap.close?.();
+  const src = srcCtx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+  const srcSize = srcCanvas.width;
+  const quad = srcSize / scale;
+  const outSize = 256;
+  const destCanvas = makeCanvas(outSize, outSize);
+  const destCtx = destCanvas.getContext("2d");
+  const dest = destCtx.createImageData(outSize, outSize);
+  for (let py = 0; py < outSize; py++) {
+    const sy = Math.min(srcSize - 1, Math.floor(quadY * quad + ((py + 0.5) * quad) / outSize));
+    for (let px = 0; px < outSize; px++) {
+      const sx = Math.min(srcSize - 1, Math.floor(quadX * quad + ((px + 0.5) * quad) / outSize));
+      const si = (sy * srcSize + sx) * 4;
+      const di = (py * outSize + px) * 4;
+      dest.data[di] = src.data[si];
+      dest.data[di + 1] = src.data[si + 1];
+      dest.data[di + 2] = src.data[si + 2];
+      dest.data[di + 3] = 255;
+    }
+  }
+  destCtx.putImageData(dest, 0, 0);
+  return canvasPngBuffer(destCanvas);
+}
+
+async function fetchDemTile(url, abortController) {
+  const cached = DEM_TILE_CACHE.get(url);
+  if (cached) return { data: cached.slice(0) };
+  const response = await fetch(url, { signal: abortController.signal });
+  if (!response.ok) throw new Error(`DEM ${response.status} ${url}`);
+  const data = await response.arrayBuffer();
+  if (!isPng(data)) throw new Error(`DEM inte PNG: ${url}`);
+  DEM_TILE_CACHE.set(url, data);
+  return { data: data.slice(0) };
+}
+
+async function fetchGlobalDemTile(z, x, y, abortController) {
+  if (z <= GLOBAL_DEM_MAXZOOM) {
+    return fetchDemTile(globalDemUrl(z, x, y), abortController);
+  }
+  const key = `overzoom:${z}/${x}/${y}`;
+  const cached = DEM_TILE_CACHE.get(key);
+  if (cached) return { data: cached.slice(0) };
+  const parent = await fetchDemTile(globalDemUrl(z, x, y), abortController);
+  const data = await overzoomTerrarium(parent.data, z, x, y);
+  DEM_TILE_CACHE.set(key, data);
+  return { data: data.slice(0) };
+}
+
+addProtocol("vallasen-dem", async (params, abortController) => {
+  const match = params.url.match(/(\d+)\/(\d+)\/(\d+)/);
+  if (!match) throw new Error(`Ogiltig DEM-url: ${params.url}`);
+  const z = Number(match[1]);
+  const x = Number(match[2]);
+  const y = Number(match[3]);
+  if (localDemTile(z, x, y)) {
+    try {
+      return await fetchDemTile(`/terrain-tiles/${z}/${x}/${y}.png`, abortController);
+    } catch (err) {
+      if (abortController.signal.aborted) throw err;
+    }
+  }
+  return fetchGlobalDemTile(z, x, y, abortController);
+});
 const HOME = {
   center: [13.1048, 56.3826],
   zoom: 14.45,
@@ -29,6 +174,7 @@ const LAYER_DEFS = [
   { id: "lifts", label: "Liftar", swatch: "lift" },
   { id: "service", label: "Parkering & Service", swatch: "service" },
   { id: "labels", label: "Topp-etiketter", swatch: "labels" },
+  { id: "forest", label: "3D-skog (Laserdata)", swatch: "forest" },
 ];
 
 const POV_VIDEOS = {
@@ -61,7 +207,7 @@ const state = {
   data: null,
   map: null,
   is3d: true,
-  exaggeration: 2.8,
+  exaggeration: 1.2,
   evening: false,
   windOn: false,
   layers: Object.fromEntries(LAYER_DEFS.map((l) => [l.id, true])),
@@ -73,6 +219,10 @@ const state = {
   tour: null,
   povTrailId: null,
   orbit: null,
+  forestLoaded: false,
+  forestLoading: false,
+  trailOverlayOn: false,
+  trailOverlay: null,
   wind: { particles: [], raf: 0, dir: 240, speed: 18 },
 };
 
@@ -232,11 +382,18 @@ function mapStyle() {
       },
       terrain: {
         type: "raster-dem",
-        tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+        tiles: ["vallasen-dem://tiles/{z}/{x}/{y}"],
         encoding: "terrarium",
         tileSize: 256,
-        maxzoom: 15,
-        attribution: "Mapzen / Copernicus DEM",
+        maxzoom: 16,
+        attribution: `${LANTMATERIET_ATTRIBUTION} · Mapzen / Copernicus DEM`,
+      },
+      "terrain-shade": {
+        type: "raster-dem",
+        tiles: ["vallasen-dem://tiles/{z}/{x}/{y}"],
+        encoding: "terrarium",
+        tileSize: 256,
+        maxzoom: 16,
       },
     },
     layers: [
@@ -250,6 +407,18 @@ function mapStyle() {
         type: "raster",
         source: "satellite",
         paint: { "raster-fade-duration": 0 },
+      },
+      {
+        id: "hillshade",
+        type: "hillshade",
+        source: "terrain-shade",
+        paint: {
+          "hillshade-exaggeration": 0.28,
+          "hillshade-shadow-color": "rgba(15, 23, 42, 0.34)",
+          "hillshade-highlight-color": "rgba(255, 255, 255, 0.16)",
+          "hillshade-accent-color": "rgba(27, 58, 36, 0.18)",
+          "hillshade-illumination-anchor": "viewport",
+        },
       },
     ],
     terrain: { source: "terrain", exaggeration: state.exaggeration },
@@ -344,12 +513,14 @@ function addSourcesAndLayers() {
     paint: { "line-color": "#000", "line-width": 18, "line-opacity": 0 },
   });
 
+  scheduleForestLoad();
+
   map.addLayer({
     id: "lifts-casing",
     type: "line",
     source: "lifts",
     layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#ecfdf5", "line-width": 6, "line-opacity": 0.9 },
+    paint: { "line-color": "#ecfdf5", "line-width": 7.2, "line-opacity": 0.95 },
   });
 
   map.addLayer({
@@ -357,7 +528,7 @@ function addSourcesAndLayers() {
     type: "line",
     source: "lifts",
     layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#10b981", "line-width": 3.4 },
+    paint: { "line-color": "#34d399", "line-width": 3.8 },
   });
 
   map.addLayer({
@@ -373,8 +544,8 @@ function addSourcesAndLayers() {
         "#ffffff",
         "#0f172a",
       ],
-      "line-width": ["case", ["==", ["get", "difficulty"], "black"], 6.2, 5.4],
-      "line-opacity": 0.85,
+      "line-width": ["case", ["==", ["get", "difficulty"], "black"], 7.4, 6.6],
+      "line-opacity": 0.92,
     },
   });
 
@@ -398,8 +569,17 @@ function addSourcesAndLayers() {
         COLORS.black,
         COLORS.red,
       ],
-      "line-width": 4.2,
+      "line-width": 4.6,
     },
+  });
+
+  map.addLayer({
+    id: "climb-casing",
+    type: "line",
+    source: "trails",
+    filter: ["==", ["get", "difficulty"], "climb"],
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#fff7ed", "line-width": 6.4, "line-opacity": 0.9 },
   });
 
   map.addLayer({
@@ -410,7 +590,7 @@ function addSourcesAndLayers() {
     layout: { "line-cap": "round", "line-join": "round" },
     paint: {
       "line-color": COLORS.climb,
-      "line-width": 3.8,
+      "line-width": 4.1,
       "line-dasharray": [1.4, 1.2],
     },
   });
@@ -421,7 +601,7 @@ function addSourcesAndLayers() {
     source: "trails",
     filter: ["==", ["get", "id"], ""],
     layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#ffffff", "line-width": 8, "line-opacity": 0.55 },
+    paint: { "line-color": "#ffffff", "line-width": 9.2, "line-opacity": 0.62 },
   });
 }
 
@@ -430,7 +610,7 @@ function setHighlight(id) {
   if (!map.getLayer("trails-highlight")) return;
   map.setFilter("trails-highlight", ["==", ["get", "id"], id || ""]);
   const dim = id ? 0.28 : 1;
-  ["trails-line", "trails-casing", "climb-line"].forEach((layer) => {
+  ["trails-line", "trails-casing", "climb-line", "climb-casing"].forEach((layer) => {
     if (map.getLayer(layer)) map.setPaintProperty(layer, "line-opacity", dim);
   });
   if (id) {
@@ -446,11 +626,157 @@ function setHighlight(id) {
       1,
       0.28,
     ]);
+    if (map.getLayer("climb-casing")) {
+      map.setPaintProperty("climb-casing", "line-opacity", [
+        "case",
+        ["==", ["get", "id"], id],
+        0.9,
+        0.28,
+      ]);
+    }
   }
   state.markers.trails.forEach((m) => {
     m.el.classList.toggle("active", m.id === id);
     m.el.style.opacity = !id || m.id === id ? "1" : "0.45";
   });
+  state.map?.triggerRepaint();
+}
+
+function ensureTrailOverlay() {
+  const map = state.map;
+  if (!map) return null;
+  if (state.trailOverlay?.canvas?.isConnected) return state.trailOverlay;
+  const canvas = document.createElement("canvas");
+  canvas.id = "trail-overlay";
+  canvas.setAttribute("aria-hidden", "true");
+  map.getContainer().appendChild(canvas);
+  state.trailOverlay = { canvas, ctx: canvas.getContext("2d") };
+  resizeTrailOverlay();
+  return state.trailOverlay;
+}
+
+function resizeTrailOverlay() {
+  const overlay = state.trailOverlay;
+  const map = state.map;
+  if (!overlay || !map) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = map.getContainer().clientWidth;
+  const height = map.getContainer().clientHeight;
+  overlay.canvas.width = Math.max(1, Math.round(width * dpr));
+  overlay.canvas.height = Math.max(1, Math.round(height * dpr));
+  overlay.canvas.style.width = `${width}px`;
+  overlay.canvas.style.height = `${height}px`;
+  overlay.dpr = dpr;
+}
+
+function projectLine(coords) {
+  const map = state.map;
+  const points = [];
+  for (let i = 0; i < coords.length; i++) {
+    const point = map.project([coords[i][0], coords[i][1]]);
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+    points.push(point);
+  }
+  return points;
+}
+
+function strokeProjected(ctx, points, color, width, opacity, dash) {
+  if (points.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = opacity;
+  ctx.lineWidth = width;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.setLineDash(dash || []);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+}
+
+function trailOverlayOpacity(id) {
+  const active = state.hoverId || state.selectedId;
+  if (!active) return 1;
+  return id === active ? 1 : 0.28;
+}
+
+function drawTrailOverlay() {
+  const overlay = ensureTrailOverlay();
+  const map = state.map;
+  if (!overlay || !map || !state.data) return;
+  const ctx = overlay.ctx;
+  const dpr = overlay.dpr || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, overlay.canvas.width, overlay.canvas.height);
+  if (!forestCanopyVisible()) return;
+
+  if (state.layers.lifts) {
+    state.data.lifts.forEach((lift) => {
+      const points = projectLine(lift.coordinates);
+      strokeProjected(ctx, points, "#ecfdf5", 7.2, 0.95);
+      strokeProjected(ctx, points, "#34d399", 3.8, 1);
+    });
+  }
+
+  const highlightId = state.hoverId || state.selectedId;
+  state.data.trails.forEach((trail) => {
+    if (!visibleTrail(trail) && !(trail.climb && state.layers.climb)) return;
+    if (trail.climb && !state.layers.climb) return;
+    const points = projectLine(trail.coordinates);
+    const opacity = trailOverlayOpacity(trail.id);
+    if (trail.climb) {
+      strokeProjected(ctx, points, "#fff7ed", 6.4, 0.9 * opacity);
+      strokeProjected(ctx, points, COLORS.climb, 4.1, opacity, [6, 5]);
+    } else {
+      const casing = trail.difficulty === "black" ? "#ffffff" : "#0f172a";
+      const casingWidth = trail.difficulty === "black" ? 7.4 : 6.6;
+      strokeProjected(ctx, points, casing, casingWidth, 0.92 * opacity);
+      strokeProjected(ctx, points, COLORS[trail.difficulty] || COLORS.red, 4.6, opacity);
+    }
+    if (highlightId && trail.id === highlightId) {
+      strokeProjected(ctx, points, "#ffffff", 9.2, 0.62);
+    }
+  });
+}
+
+function distToSegment(point, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / len2));
+  return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
+}
+
+function nearestTrailId(point, maxPx = 16) {
+  if (!state.map || !state.data) return null;
+  let bestId = null;
+  let best = maxPx;
+  state.data.trails.forEach((trail) => {
+    if (trail.climb ? !state.layers.climb : !visibleTrail(trail)) return;
+    const projected = projectLine(trail.coordinates);
+    for (let i = 1; i < projected.length; i++) {
+      const dist = distToSegment(point, projected[i - 1], projected[i]);
+      if (dist < best) {
+        best = dist;
+        bestId = trail.id;
+      }
+    }
+  });
+  return bestId;
+}
+
+function forestCanopyVisible() {
+  const map = state.map;
+  if (!map || !state.layers.forest || !state.forestLoaded) return false;
+  if (!map.getLayer("forest-3d")) return false;
+  if (map.getLayoutProperty("forest-3d", "visibility") === "none") return false;
+  return map.getZoom() >= 12.5;
+}
+
+function drapedTrailVisibility(on) {
+  return on && !forestCanopyVisible() ? "visible" : "none";
 }
 
 function applyLayerVisibility() {
@@ -467,9 +793,19 @@ function applyLayerVisibility() {
     trailFilter,
     state.layers.climb ? ["==", ["get", "difficulty"], "climb"] : ["==", ["get", "id"], "__none__"],
   ]);
-  map.setLayoutProperty("climb-line", "visibility", state.layers.climb ? "visible" : "none");
+  if (map.getLayer("forest-3d")) {
+    map.setLayoutProperty("forest-3d", "visibility", state.layers.forest ? "visible" : "none");
+  }
+  const overlayOn = forestCanopyVisible();
+  state.trailOverlayOn = overlayOn;
+  ["trails-line", "trails-casing", "trails-highlight"].forEach((id) => {
+    if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", overlayOn ? "none" : "visible");
+  });
+  ["climb-line", "climb-casing"].forEach((id) => {
+    if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", drapedTrailVisibility(state.layers.climb));
+  });
   ["lifts-line", "lifts-casing"].forEach((id) =>
-    map.setLayoutProperty(id, "visibility", state.layers.lifts ? "visible" : "none"),
+    map.setLayoutProperty(id, "visibility", drapedTrailVisibility(state.layers.lifts)),
   );
   state.markers.trails.forEach((m) => {
     const trail = trailById(m.id);
@@ -484,6 +820,81 @@ function applyLayerVisibility() {
   state.markers.chairs.forEach((m) => {
     m.marker.getElement().style.display = state.layers.lifts ? "" : "none";
   });
+  map.triggerRepaint();
+}
+
+function scheduleForestLoad() {
+  const map = state.map;
+  if (!map || state.forestLoaded || state.forestLoading) return;
+  const start = () => {
+    if (!state.map || state.forestLoaded || state.forestLoading) return;
+    if (state.map.getZoom() < 12.4) {
+      state.map.once("zoomend", scheduleForestLoad);
+      return;
+    }
+    loadForest();
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(start, { timeout: 900 });
+  } else {
+    window.setTimeout(start, 180);
+  }
+}
+
+async function loadForest() {
+  const map = state.map;
+  if (!map || state.forestLoaded || state.forestLoading) return;
+  state.forestLoading = true;
+  try {
+    const res = await fetch("/data/vallasen-forest-chm.geojson");
+    if (!res.ok) throw new Error("forest");
+    const data = await res.json();
+    if (!state.map) return;
+    if (state.map.getSource("forest")) {
+      state.forestLoaded = true;
+      return;
+    }
+    state.map.addSource("forest", {
+      type: "geojson",
+      data,
+      attribution: LANTMATERIET_ATTRIBUTION,
+    });
+    state.map.addLayer(
+      {
+        id: "forest-3d",
+        type: "fill-extrusion",
+        source: "forest",
+        minzoom: 12.5,
+        layout: { visibility: state.layers.forest ? "visible" : "none" },
+        paint: {
+          "fill-extrusion-height": ["get", "h"],
+          "fill-extrusion-base": 0,
+          "fill-extrusion-color": [
+            "interpolate",
+            ["linear"],
+            ["get", "h"],
+            4,
+            "#4a7c44",
+            12,
+            "#356634",
+            20,
+            "#254f29",
+            30,
+            "#1b3d20",
+          ],
+          "fill-extrusion-opacity": ["interpolate", ["linear"], ["zoom"], 12.5, 0, 13.15, 0.78],
+          "fill-extrusion-vertical-gradient": true,
+        },
+      },
+      state.map.getLayer("trails-hit") ? "trails-hit" : undefined,
+    );
+    state.forestLoaded = true;
+    applyLayerVisibility();
+  } catch (err) {
+    console.warn("3D-skog kunde inte laddas", err);
+  } finally {
+    state.forestLoading = false;
+  }
 }
 
 function makeMarker(el, lngLat, anchor = "center") {
@@ -692,6 +1103,7 @@ function renderLayers() {
   list.querySelectorAll("input").forEach((input) => {
     input.addEventListener("change", () => {
       state.layers[input.dataset.layer] = input.checked;
+      if (input.dataset.layer === "forest" && input.checked) scheduleForestLoad();
       applyLayerVisibility();
     });
   });
@@ -1166,6 +1578,8 @@ async function init() {
     return res.json();
   });
 
+  await loadTerrainMeta();
+
   const map = new Map({
     container: "map",
     style: mapStyle(),
@@ -1174,7 +1588,7 @@ async function init() {
     pitch: HOME.pitch,
     bearing: HOME.bearing,
     maxPitch: 80,
-    pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+    pixelRatio: Math.min(window.devicePixelRatio || 1, window.innerWidth < 820 ? 1.5 : 2),
     attributionControl: { compact: true },
     fadeDuration: 0,
   });
@@ -1210,6 +1624,7 @@ async function init() {
       renderLayers();
       addSourcesAndLayers();
       addMarkers();
+      ensureTrailOverlay();
       applyLayerVisibility();
       applyMood();
       collapseAttribution();
@@ -1234,6 +1649,11 @@ async function init() {
   map.on("zoomstart", (e) => {
     if (e.originalEvent) stopOrbit();
   });
+  map.on("zoom", () => {
+    if (forestCanopyVisible() !== state.trailOverlayOn) applyLayerVisibility();
+  });
+  map.on("resize", resizeTrailOverlay);
+  map.on("render", drawTrailOverlay);
 
   map.on("mousemove", "trails-hit", (e) => {
     if (state.tour) return;
@@ -1245,10 +1665,19 @@ async function init() {
     }
   });
   map.on("mouseleave", "trails-hit", () => {
-    if (state.tour) return;
+    if (state.tour || forestCanopyVisible()) return;
     map.getCanvas().style.cursor = "";
     state.hoverId = null;
     setHighlight(state.selectedId);
+  });
+  map.on("mousemove", (e) => {
+    if (state.tour || !forestCanopyVisible()) return;
+    const id = nearestTrailId(e.point);
+    map.getCanvas().style.cursor = id ? "pointer" : "";
+    if (id !== state.hoverId) {
+      state.hoverId = id;
+      setHighlight(id || state.selectedId);
+    }
   });
   map.on("click", "trails-hit", (e) => {
     if (state.tour) return;
@@ -1256,10 +1685,10 @@ async function init() {
     if (id) selectTrail(id, true);
   });
   map.on("click", (e) => {
-    const hits = map.queryRenderedFeatures(e.point, { layers: ["trails-hit"] });
-    if (!hits.length && !e.originalEvent.target.closest(".trail-card, .side-panel, .top-nav, .top-left")) {
-      /* keep selection unless clicking empty map */
-    }
+    if (state.tour || !forestCanopyVisible()) return;
+    if (e.originalEvent?.target?.closest?.(".trail-card, .side-panel, .top-nav, .top-left, .trail-badge")) return;
+    const id = nearestTrailId(e.point);
+    if (id) selectTrail(id, true);
   });
 
   requestAnimationFrame(animateChairs);

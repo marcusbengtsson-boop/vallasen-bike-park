@@ -1,0 +1,103 @@
+{
+  "name": "Vallåsen Bike Park 1 m terrain (Lantmäteriet Markhöjdmodell)",
+  "encoding": "terrarium",
+  "tileSize": 256,
+  "scheme": "xyz",
+  "tiles": [
+    "terrain-tiles/{z}/{x}/{y}.png"
+  ],
+  "minzoom": 12,
+  "maxzoom": 16,
+  "bounds": [
+    13.075,
+    56.368,
+    13.125,
+    56.395
+  ],
+  "bounds_crs": "EPSG:4326",
+  "tile_coverage_bounds": [
+    13.07373,
+    56.36525,
+    13.128662,
+    56.395664
+  ],
+  "tile_counts": {
+    "12": 2,
+    "13": 4,
+    "14": 9,
+    "15": 25,
+    "16": 100
+  },
+  "tile_ranges": {
+    "12": {
+      "x": [
+        2196,
+        2197
+      ],
+      "y": [
+        1267,
+        1267
+      ],
+      "count": 2
+    },
+    "13": {
+      "x": [
+        4393,
+        4394
+      ],
+      "y": [
+        2534,
+        2535
+      ],
+      "count": 4
+    },
+    "14": {
+      "x": [
+        8787,
+        8789
+      ],
+      "y": [
+        5069,
+        5071
+      ],
+      "count": 9
+    },
+    "15": {
+      "x": [
+        17574,
+        17578
+      ],
+      "y": [
+        10139,
+        10143
+      ],
+      "count": 25
+    },
+    "16": {
+      "x": [
+        35148,
+        35157
+      ],
+      "y": [
+        20278,
+        20287
+      ],
+      "count": 100
+    }
+  },
+  "tile_count_total": 140,
+  "elevation_min_m": 21.24,
+  "elevation_max_m": 203.9,
+  "elevation_stats_area": "target bbox [13.075, 56.368, 13.125, 56.395], 1 m DTM",
+  "source": {
+    "product": "Markhöjdmodell Nedladdning (dtm-cog), 1 m, SWEREF 99 TM + RH2000",
+    "items": [
+      "625_38",
+      "624_38",
+      "625_37",
+      "624_37"
+    ],
+    "note": "625_37 and 624_37 were added so the z12–z14 tiles, which extend west of lon 13.0567, are fully covered."
+  },
+  "attribution": "© Lantmäteriet (CC BY 4.0)"
+}

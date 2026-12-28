@@ -15,6 +15,8 @@ npm run dev
 
 - Spår: OpenStreetMap GPX med Copernicus DEM-höjder
 - Liftar och parkering: OpenStreetMap
-- Terräng: Mapzen Terrarium / Copernicus DEM
+- Terräng i parken: Lantmäteriet 1 m Markhöjdmodell (CC BY 4.0)
+- Terräng utanför parken: Mapzen Terrarium / Copernicus DEM
+- 3D-skog: Lantmäteriet Laserdata Skog 2025 (CC BY 4.0)
 - Satellit: Esri World Imagery
 - Väder: Open-Meteo

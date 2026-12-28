@@ -44,6 +44,17 @@ body {
   inset: 0;
 }
 
+#trail-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.maplibregl-marker {
+  z-index: 2;
+}
+
 #wind-canvas {
   position: absolute;
   inset: 0;
@@ -384,6 +395,9 @@ body {
 }
 .layer-swatch.labels {
   background: #1e3a8a;
+}
+.layer-swatch.forest {
+  background: linear-gradient(180deg, #4a7c44, #1b3d20);
 }
 .layer-row,
 .toggle-row {
