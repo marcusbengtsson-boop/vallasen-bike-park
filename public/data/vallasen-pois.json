@@ -1,0 +1,254 @@
+{
+  "lifts": [
+    {
+      "type": "way",
+      "tags": {
+        "aerialway": "chair_lift",
+        "aerialway:bicycle": "summer",
+        "aerialway:occupancy": "4",
+        "name": "København"
+      },
+      "coords": [
+        [
+          56.3844687,
+          13.1089921
+        ],
+        [
+          56.3838678,
+          13.1083079
+        ],
+        [
+          56.3831075,
+          13.1074422
+        ],
+        [
+          56.3825347,
+          13.10679
+        ],
+        [
+          56.3817689,
+          13.105918
+        ],
+        [
+          56.381114,
+          13.1051724
+        ],
+        [
+          56.3807751,
+          13.1047803
+        ],
+        [
+          56.379734,
+          13.1035984
+        ],
+        [
+          56.3793438,
+          13.1031554
+        ],
+        [
+          56.3789146,
+          13.1026682
+        ]
+      ]
+    },
+    {
+      "type": "way",
+      "tags": {
+        "aerialway": "chair_lift",
+        "aerialway:occupancy": "3",
+        "name": "Vallåsen"
+      },
+      "coords": [
+        [
+          56.3854825,
+          13.1055976
+        ],
+        [
+          56.3850702,
+          13.1050615
+        ],
+        [
+          56.3844842,
+          13.1043521
+        ],
+        [
+          56.3837948,
+          13.1035178
+        ],
+        [
+          56.3831941,
+          13.1027906
+        ],
+        [
+          56.3825714,
+          13.1020369
+        ],
+        [
+          56.3819202,
+          13.1012488
+        ],
+        [
+          56.381399,
+          13.100618
+        ],
+        [
+          56.380577,
+          13.0996231
+        ],
+        [
+          56.3797982,
+          13.0986804
+        ],
+        [
+          56.3795588,
+          13.0983658
+        ],
+        [
+          56.3791612,
+          13.0979095
+        ],
+        [
+          56.3783653,
+          13.0969463
+        ],
+        [
+          56.3780765,
+          13.0965968
+        ],
+        [
+          56.3776102,
+          13.0960325
+        ]
+      ]
+    },
+    {
+      "type": "way",
+      "tags": {
+        "aerialway": "drag_lift",
+        "name": "Helsingør",
+        "piste:lift": "platter"
+      },
+      "coords": [
+        [
+          56.3848563,
+          13.1079964
+        ],
+        [
+          56.3841138,
+          13.1071059
+        ]
+      ]
+    },
+    {
+      "type": "way",
+      "tags": {
+        "aerialway": "drag_lift",
+        "aerialway:bicycle": "summer",
+        "name": "Malmö",
+        "piste:lift": "t-bar"
+      },
+      "coords": [
+        [
+          56.3844049,
+          13.1091229
+        ],
+        [
+          56.380835,
+          13.1050567
+        ]
+      ]
+    },
+    {
+      "type": "way",
+      "tags": {
+        "aerialway": "platter",
+        "name": "Laholm"
+      },
+      "coords": [
+        [
+          56.3849864,
+          13.107166
+        ],
+        [
+          56.3840592,
+          13.1059753
+        ]
+      ]
+    },
+    {
+      "type": "way",
+      "tags": {
+        "aerialway": "platter",
+        "name": "Helsingborg"
+      },
+      "coords": [
+        [
+          56.3848684,
+          13.107899
+        ],
+        [
+          56.3839338,
+          13.1066684
+        ]
+      ]
+    },
+    {
+      "type": "way",
+      "tags": {
+        "aerialway": "platter",
+        "name": "Roskilde"
+      },
+      "coords": [
+        [
+          56.3850971,
+          13.1063352
+        ],
+        [
+          56.3838477,
+          13.1049002
+        ]
+      ]
+    }
+  ],
+  "pois": [
+    {
+      "name": "parking",
+      "tags": {
+        "amenity": "parking",
+        "parking": "surface"
+      },
+      "coord": [
+        56.3865065,
+        13.1088668
+      ]
+    },
+    {
+      "name": "Musikedalens naturreservat",
+      "tags": {
+        "leisure": "nature_reserve",
+        "lst:ref": "2023511",
+        "name": "Musikedalens naturreservat",
+        "ref:NVRID": "2023511",
+        "ref:WDPA": "391043",
+        "website": "https://www.lansstyrelsen.se/halland/besok-och-upptack/naturreservat/laholm/musikedalen.html",
+        "wikidata": "Q18292419"
+      },
+      "coord": [
+        56.3713082,
+        13.0866212
+      ]
+    },
+    {
+      "name": "parking",
+      "tags": {
+        "amenity": "parking",
+        "parking": "surface",
+        "surface": "gravel"
+      },
+      "coord": [
+        56.3757659,
+        13.0931901
+      ]
+    }
+  ]
+}

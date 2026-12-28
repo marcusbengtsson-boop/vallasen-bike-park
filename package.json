@@ -1,0 +1,16 @@
+{
+  "name": "vallasen-bike-park",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "parse-data": "node scripts/parse-data.mjs"
+  },
+  "dependencies": {
+    "maplibre-gl": "^6.23.1",
+    "vite": "^7.3.8"
+  }
+}
