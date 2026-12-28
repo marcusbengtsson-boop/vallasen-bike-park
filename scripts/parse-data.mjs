@@ -196,7 +196,7 @@ const trails = tracks.map((trk) => {
   };
 });
 
-const SUMMER_LIFTS = new Set(["København", "Vallåsen", "Malmö"]);
+const SUMMER_LIFTS = new Set(["København", "Malmö"]);
 const lifts = pois.lifts
   .filter((lift) => SUMMER_LIFTS.has(lift.tags.name))
   .map((lift) => {
@@ -266,7 +266,6 @@ const labels = [
   { id: "toppen", text: "Toppen · 182 m", kind: "peak", coord: [13.10248, 56.37882] },
   { id: "dalen", text: "Dalstationen · 54 m", kind: "base", coord: [13.10849, 56.3852] },
   { id: "kobenhavn", text: "København Stollift", kind: "lift", coord: [13.10592, 56.38177] },
-  { id: "vallasen-lift", text: "Vallåsen Stollift", kind: "lift", coord: [13.10062, 56.3814] },
   { id: "malmo-lift", text: "Malmö Släplift", kind: "lift", coord: [13.10709, 56.38262] },
 ];
 
