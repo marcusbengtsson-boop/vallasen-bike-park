@@ -3,7 +3,14 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "./style.css";
 
-setWorkerUrl(workerUrl);
+setWorkerUrl(new URL(workerUrl, window.location.href).href);
+
+const HOME = {
+  center: [13.1048, 56.3826],
+  zoom: 14.45,
+  pitch: 64,
+  bearing: 198,
+};
 
 const COLORS = {
   green: "#22c55e",
@@ -82,7 +89,7 @@ function formatKm(n) {
 }
 
 function trailById(id) {
-  return state.data.trails.find((t) => t.id === id);
+  return state.data?.trails?.find((t) => t.id === id);
 }
 
 function lineFeature(id, coords, props) {
@@ -142,7 +149,7 @@ function mapStyle() {
           "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
         ],
         tileSize: 256,
-        maxzoom: 19,
+        maxzoom: 18,
         attribution: "Esri, Maxar, Earthstar Geographics",
       },
       terrain: {
@@ -472,7 +479,7 @@ function animateChairs(now) {
 }
 
 function flyHome() {
-  const home = state.data.park.home;
+  const home = state.data?.park?.home || HOME;
   state.map.flyTo({
     center: home.center,
     zoom: home.zoom,
@@ -488,7 +495,7 @@ function flyPreset(id) {
   if (id === "2d-oversikt") {
     setTerrainEnabled(false);
     state.map.flyTo({
-      center: state.data.park.center,
+      center: state.data?.park?.center || HOME.center,
       zoom: 13.7,
       pitch: 0,
       bearing: 0,
@@ -598,6 +605,7 @@ function closeTrailCard() {
 }
 
 function renderTrailList() {
+  if (!state.data) return;
   const list = $("trail-list");
   const q = state.query.trim().toLowerCase();
   const trails = state.data.trails.filter((t) => {
@@ -656,7 +664,7 @@ function renderPresets() {
     btn.type = "button";
     btn.className = "preset-card";
     btn.dataset.id = preset.id;
-    btn.innerHTML = `<img src="${preset.img}" alt="" /><span>${preset.label}</span>`;
+    btn.innerHTML = `<img src="${preset.img}" alt="" loading="lazy" decoding="async" /><span>${preset.label}</span>`;
     btn.addEventListener("click", () => flyPreset(preset.id));
     wrap.appendChild(btn);
   });
@@ -901,15 +909,18 @@ function bindUi() {
   $("start-tour-btn").addEventListener("click", () => {
     if (state.selectedId) startTour(state.selectedId);
   });
-  $("btn-recenter").addEventListener("click", flyHome);
+  $("btn-recenter").addEventListener("click", () => {
+    if (state.map) flyHome();
+  });
   $("btn-2d3d").addEventListener("click", () => {
+    if (!state.map) return;
     const next = !state.is3d;
     setTerrainEnabled(next);
     state.map.easeTo({ pitch: next ? 62 : 0, bearing: next ? state.map.getBearing() : 0, duration: 800 });
   });
-  $("btn-compass").addEventListener("click", () => state.map.easeTo({ bearing: 0, duration: 600 }));
-  $("btn-zoom-in").addEventListener("click", () => state.map.zoomIn());
-  $("btn-zoom-out").addEventListener("click", () => state.map.zoomOut());
+  $("btn-compass").addEventListener("click", () => state.map?.easeTo({ bearing: 0, duration: 600 }));
+  $("btn-zoom-in").addEventListener("click", () => state.map?.zoomIn());
+  $("btn-zoom-out").addEventListener("click", () => state.map?.zoomOut());
   $("mood-day").addEventListener("click", () => {
     state.evening = false;
     $("mood-day").classList.add("active");
@@ -925,7 +936,7 @@ function bindUi() {
   $("exag-slider").addEventListener("input", (e) => {
     state.exaggeration = Number(e.target.value);
     $("exag-value").textContent = `${state.exaggeration.toFixed(1).replace(".", ",")}×`;
-    if (state.is3d) state.map.setTerrain({ source: "terrain", exaggeration: state.exaggeration });
+    if (state.is3d && state.map) state.map.setTerrain({ source: "terrain", exaggeration: state.exaggeration });
   });
   $("wind-toggle").addEventListener("change", (e) => {
     state.windOn = e.target.checked;
@@ -955,40 +966,112 @@ function bindUi() {
   });
 }
 
+function hasWebGL2() {
+  try {
+    const canvas = document.createElement("canvas");
+    return !!canvas.getContext("webgl2");
+  } catch {
+    return false;
+  }
+}
+
+function setLoaderMessage(text) {
+  const span = $("loader")?.querySelector("span");
+  if (span) span.textContent = text;
+}
+
+let loaderRemoveTimer = 0;
+
+function dismissLoader() {
+  const loader = $("loader");
+  if (!loader || loader.classList.contains("error")) return;
+  loader.classList.add("hidden");
+  window.clearTimeout(loaderRemoveTimer);
+  loaderRemoveTimer = window.setTimeout(() => loader.remove(), 280);
+}
+
+function failLoader(text) {
+  window.clearTimeout(loaderRemoveTimer);
+  let loader = $("loader");
+  if (!loader) {
+    loader = document.createElement("div");
+    loader.id = "loader";
+    loader.className = "loader";
+    loader.innerHTML =
+      '<div class="loader-card"><strong>Vallåsen Bike Park</strong><span></span></div>';
+    $("app")?.appendChild(loader);
+  }
+  loader.classList.remove("hidden");
+  loader.classList.add("error");
+  loader.style.pointerEvents = "auto";
+  setLoaderMessage(text);
+}
+
 async function init() {
   bindUi();
   loadWeather();
-  const res = await fetch("/data/park.json");
-  state.data = await res.json();
-  renderTrailList();
-  renderTours();
-  renderLayers();
-  renderPresets();
 
-  const home = state.data.park.home;
+  if (!hasWebGL2()) {
+    failLoader("Den här webbläsaren saknar WebGL2, så 3D-kartan kan inte visas.");
+    return;
+  }
+
+  const dataPromise = fetch("/data/park.json").then((res) => {
+    if (!res.ok) throw new Error("park.json");
+    return res.json();
+  });
+
   const map = new Map({
     container: "map",
     style: mapStyle(),
-    center: home.center,
-    zoom: home.zoom,
-    pitch: home.pitch,
-    bearing: home.bearing,
+    center: HOME.center,
+    zoom: HOME.zoom,
+    pitch: HOME.pitch,
+    bearing: HOME.bearing,
     maxPitch: 80,
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     attributionControl: { compact: true },
+    fadeDuration: 0,
   });
   state.map = map;
+
+  const loaderTimeout = window.setTimeout(() => {
+    if (!$("loader")) return;
+    if (document.querySelector("canvas.maplibregl-canvas")) dismissLoader();
+    else failLoader("Kartan kunde inte laddas. Ladda om sidan.");
+  }, 4500);
 
   map.on("rotate", () => {
     $("compass-needle").style.transform = `rotate(${-map.getBearing()}deg)`;
   });
 
-  map.on("load", () => {
-    addSourcesAndLayers();
-    addMarkers();
-    applyLayerVisibility();
-    applyMood();
-    $("loader").classList.add("hidden");
-    setTimeout(() => $("loader").remove(), 500);
+  map.on("error", (event) => {
+    console.warn("Kartfel", event?.error || event);
+  });
+
+  map.on("style.load", () => {
+    dismissLoader();
+  });
+
+  map.on("load", async () => {
+    try {
+      state.data = await dataPromise;
+      if (state.data.park?.home) Object.assign(HOME, state.data.park.home);
+      renderTrailList();
+      renderTours();
+      renderLayers();
+      renderPresets();
+      addSourcesAndLayers();
+      addMarkers();
+      applyLayerVisibility();
+      applyMood();
+      dismissLoader();
+    } catch (err) {
+      console.error(err);
+      failLoader("Spårdata kunde inte laddas.");
+    } finally {
+      window.clearTimeout(loaderTimeout);
+    }
   });
 
   map.on("mousemove", "trails-hit", (e) => {
@@ -1020,5 +1103,5 @@ async function init() {
 
 init().catch((err) => {
   console.error(err);
-  $("loader").querySelector("span").textContent = "Kartan kunde inte laddas.";
+  failLoader("Kartan kunde inte laddas. Ladda om sidan.");
 });

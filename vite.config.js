@@ -11,7 +11,8 @@ export default defineConfig({
     port: 4173,
   },
   build: {
-    target: "es2020",
+    // MapLibre uses class fields; es2020 transforms break the production bundle.
+    target: "es2022",
     sourcemap: false,
   },
 });
