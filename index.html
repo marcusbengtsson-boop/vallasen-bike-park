@@ -170,7 +170,10 @@
           <div><span>Höjd</span><strong id="trail-ele">–</strong></div>
         </div>
         <svg id="elev-chart" class="elev-chart" viewBox="0 0 320 92" role="img" aria-label="Höjdprofil"></svg>
-        <button type="button" id="start-tour-btn" class="primary-btn">Starta 3D-tur</button>
+        <div class="trail-actions">
+          <button type="button" id="start-tour-btn" class="primary-btn">Starta 3D-tur</button>
+          <button type="button" id="pov-btn" class="secondary-btn">Se POV-video</button>
+        </div>
       </article>
 
       <div class="map-controls" aria-label="Kartkontroller">
@@ -183,15 +186,50 @@
         <button type="button" id="btn-zoom-out" title="Zooma ut">−</button>
       </div>
 
-      <div class="preset-carousel" id="preset-carousel" aria-label="Kameravyer"></div>
+      <button type="button" id="rotate-view-btn" class="rotate-view-btn" aria-pressed="false" aria-label="Rotera vy">
+        <svg class="rotate-view-ico" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 12a8 8 0 1 1-2.35-5.65" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />
+          <path d="M20 4.4v5.2h-5.2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span id="rotate-view-label">Rotera vy</span>
+      </button>
+
+      <aside id="pov-panel" class="pov-panel" hidden>
+        <div class="pov-head">
+          <div>
+            <strong id="pov-title">POV-video</strong>
+            <span id="pov-sub">Riktig åktur från YouTube</span>
+          </div>
+          <div class="pov-head-actions">
+            <button type="button" id="pov-expand">Expandera</button>
+            <button type="button" id="pov-close" aria-label="Stäng POV-video">×</button>
+          </div>
+        </div>
+        <div id="pov-frame-wrap" class="pov-frame-wrap"></div>
+        <a id="pov-youtube" class="pov-youtube" href="https://www.youtube.com" target="_blank" rel="noreferrer">Öppna på YouTube</a>
+      </aside>
 
       <div id="tour-bar" class="tour-bar" hidden>
-        <div>
-          <strong id="tour-title">3D-tur</strong>
-          <span id="tour-sub">Följer spåret</span>
+        <div class="tour-bar-top">
+          <div>
+            <strong id="tour-title">3D-tur</strong>
+            <span id="tour-sub">Följer spåret</span>
+          </div>
+          <div class="tour-speeds" role="group" aria-label="Hastighet">
+            <button type="button" data-speed="0.5">0,5x</button>
+            <button type="button" data-speed="1" class="active">1x</button>
+            <button type="button" data-speed="2">2x</button>
+          </div>
         </div>
-        <button type="button" id="tour-pause">Paus</button>
-        <button type="button" id="tour-exit">Avsluta</button>
+        <label class="tour-progress-wrap">
+          <span class="sr-only">Spola i turen</span>
+          <input id="tour-progress" type="range" min="0" max="1000" value="0" />
+        </label>
+        <div class="tour-bar-actions">
+          <button type="button" id="tour-pause">Paus</button>
+          <button type="button" id="tour-pov">POV-video</button>
+          <button type="button" id="tour-exit">Avsluta</button>
+        </div>
       </div>
     </div>
     <script type="module" src="/src/main.js"></script>

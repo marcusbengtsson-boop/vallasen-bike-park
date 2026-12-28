@@ -29,21 +29,24 @@ const LAYER_DEFS = [
   { id: "lifts", label: "Liftar", swatch: "lift" },
   { id: "service", label: "Parkering & Service", swatch: "service" },
   { id: "labels", label: "Topp-etiketter", swatch: "labels" },
-  { id: "slope", label: "Lutning / Steepness", swatch: "slope" },
 ];
 
-const PRESETS = [
-  { id: "hela-parken", label: "Hela parken", img: "/presets/hela-parken.jpg" },
-  { id: "toppen", label: "Toppen 182 m", img: "/presets/toppen.jpg" },
-  { id: "dalstationen", label: "Dalstationen", img: "/presets/dalstationen.jpg" },
-  { id: "2d-oversikt", label: "2D-översikt", img: "/presets/2d-oversikt.jpg" },
-  { id: "loas-grona", label: "Loas Gröna", img: "/presets/loas-grona.jpg" },
-  { id: "v-line", label: "V-Line", img: "/presets/v-line.jpg" },
-  { id: "dh-sparet", label: "DH-Spåret", img: "/presets/dh-sparet.jpg" },
-  { id: "pipeline-maggan", label: "Pipeline & Maggan", img: "/presets/pipeline-maggan.jpg" },
-];
+const POV_VIDEOS = {
+  "loas-grona": { id: "nGP_ZDl3Wls", start: 0 },
+  "v-line": { id: "UUE3YeKuU04", start: 391 },
+  spruffs: { id: "UUE3YeKuU04", start: 587 },
+  maggan: { id: "UUE3YeKuU04", start: 776 },
+  woodstock: { id: "UUE3YeKuU04", start: 1012 },
+  tartan: { id: "UUE3YeKuU04", start: 1225 },
+  pipeline: { id: "UUE3YeKuU04", start: 1419 },
+  "oua-oua": { id: "UUE3YeKuU04", start: 1562 },
+  old: { id: "HLC-cl0Y0Ds", start: 0 },
+  "dh-sparet": { id: "TbkIawDnD3o", start: 935 },
+  "lilla-kycklingen": { id: "TbkIawDnD3o", start: 1059 },
+  "tech-merchant": { id: "zEBKjP3jl6g", start: 958 },
+};
 
-const TOUR_IDS = ["loas-grona", "v-line", "dh-sparet", "maggan"];
+const TOUR_SPEED_MPS = 34;
 
 const WEATHER_FALLBACK = {
   temp: 8,
@@ -61,13 +64,15 @@ const state = {
   exaggeration: 2.8,
   evening: false,
   windOn: false,
-  layers: Object.fromEntries(LAYER_DEFS.map((l) => [l.id, l.id !== "slope"])),
+  layers: Object.fromEntries(LAYER_DEFS.map((l) => [l.id, true])),
   selectedId: null,
   hoverId: null,
   filter: "all",
   query: "",
   markers: { trails: [], labels: [], pois: [], chairs: [] },
   tour: null,
+  povTrailId: null,
+  orbit: null,
   wind: { particles: [], raf: 0, dir: 240, speed: 18 },
 };
 
@@ -121,6 +126,79 @@ function bearing(a, b) {
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
+function lerpAngle(from, to, alpha) {
+  const delta = ((to - from + 540) % 360) - 180;
+  return (from + delta * alpha + 360) % 360;
+}
+
+function pointAlongDistance(coords, cum, dist) {
+  const total = cum[cum.length - 1] || 1;
+  const target = Math.max(0, Math.min(total, dist));
+  let i = 1;
+  while (i < cum.length && cum[i] < target) i++;
+  const a = coords[i - 1];
+  const b = coords[Math.min(i, coords.length - 1)];
+  const span = cum[i] - cum[i - 1] || 1;
+  const u = (target - cum[i - 1]) / span;
+  return [
+    a[0] + (b[0] - a[0]) * u,
+    a[1] + (b[1] - a[1]) * u,
+    (a[2] ?? 0) + ((b[2] ?? 0) - (a[2] ?? 0)) * u,
+  ];
+}
+
+function buildTourPath(coords) {
+  const cleaned = [];
+  coords.forEach((coord) => {
+    if (!cleaned.length || haversine(cleaned[cleaned.length - 1], coord) > 0.8) {
+      cleaned.push([coord[0], coord[1], coord[2] ?? 0]);
+    }
+  });
+  const smoothed = cleaned.map((_, i) => {
+    if (i === 0 || i === cleaned.length - 1) return cleaned[i];
+    let lon = 0;
+    let lat = 0;
+    let ele = 0;
+    let n = 0;
+    for (let k = i - 2; k <= i + 2; k++) {
+      const p = cleaned[Math.max(0, Math.min(cleaned.length - 1, k))];
+      lon += p[0];
+      lat += p[1];
+      ele += p[2];
+      n += 1;
+    }
+    return [lon / n, lat / n, ele / n];
+  });
+  const cum = [0];
+  for (let i = 1; i < smoothed.length; i++) cum.push(cum[i - 1] + haversine(smoothed[i - 1], smoothed[i]));
+  const total = cum[cum.length - 1] || 1;
+  const points = [];
+  const dists = [];
+  for (let d = 0; d < total; d += 5) {
+    points.push(pointAlongDistance(smoothed, cum, d));
+    dists.push(d);
+  }
+  points.push(smoothed[smoothed.length - 1]);
+  dists.push(total);
+  return { points, dists, total };
+}
+
+function tourPoint(path, dist) {
+  return pointAlongDistance(path.points, path.dists, dist);
+}
+
+function tourHeading(path, dist) {
+  const lookAhead = Math.min(110, Math.max(60, path.total * 0.08));
+  const from = tourPoint(path, dist);
+  const toDist = Math.min(path.total, dist + lookAhead);
+  const to = tourPoint(path, toDist);
+  if (haversine(from, to) < 6) {
+    const back = tourPoint(path, Math.max(0, dist - 40));
+    return bearing(back, from);
+  }
+  return bearing(from, to);
+}
+
 function interpolateLine(coords, t) {
   if (coords.length === 1) return coords[0];
   const dists = [0];
@@ -162,6 +240,11 @@ function mapStyle() {
       },
     },
     layers: [
+      {
+        id: "background",
+        type: "background",
+        paint: { "background-color": "#1b3a24" },
+      },
       {
         id: "satellite",
         type: "raster",
@@ -388,9 +471,6 @@ function applyLayerVisibility() {
   ["lifts-line", "lifts-casing"].forEach((id) =>
     map.setLayoutProperty(id, "visibility", state.layers.lifts ? "visible" : "none"),
   );
-  if (map.getLayer("slope-layer")) {
-    map.setLayoutProperty("slope-layer", "visibility", state.layers.slope ? "visible" : "none");
-  }
   state.markers.trails.forEach((m) => {
     const trail = trailById(m.id);
     m.marker.getElement().style.display = visibleTrail(trail) ? "" : "none";
@@ -450,6 +530,7 @@ function addMarkers() {
     el.title = poi.name;
     el.textContent = icons[poi.icon] || "•";
     el.addEventListener("click", () => {
+      stopOrbit();
       state.map.flyTo({ center: poi.coord, zoom: 16.2, pitch: state.is3d ? 58 : 0, duration: 1400 });
     });
     const marker = makeMarker(el, poi.coord);
@@ -489,51 +570,6 @@ function flyHome() {
   });
 }
 
-function flyPreset(id) {
-  document.querySelectorAll(".preset-card").forEach((el) => el.classList.toggle("active", el.dataset.id === id));
-  if (id === "hela-parken") return flyHome();
-  if (id === "2d-oversikt") {
-    setTerrainEnabled(false);
-    state.map.flyTo({
-      center: state.data?.park?.center || HOME.center,
-      zoom: 13.7,
-      pitch: 0,
-      bearing: 0,
-      duration: 1500,
-    });
-    return;
-  }
-  if (!state.is3d) setTerrainEnabled(true);
-  if (id === "toppen") {
-    state.map.flyTo({ center: [13.1025, 56.3789], zoom: 15.3, pitch: 68, bearing: -12, duration: 1600 });
-    return;
-  }
-  if (id === "dalstationen") {
-    state.map.flyTo({ center: [13.1088, 56.385], zoom: 15.6, pitch: 56, bearing: 18, duration: 1600 });
-    return;
-  }
-  if (id === "pipeline-maggan") {
-    flyPresetTrailGroup();
-    return;
-  }
-  const trail = trailById(id);
-  if (trail) selectTrail(trail.id, true);
-}
-
-function flyPresetTrailGroup() {
-  const a = trailById("pipeline");
-  const b = trailById("maggan");
-  const mid = [
-    (a.coordinates[Math.floor(a.coordinates.length * 0.45)][0] +
-      b.coordinates[Math.floor(b.coordinates.length * 0.45)][0]) /
-      2,
-    (a.coordinates[Math.floor(a.coordinates.length * 0.45)][1] +
-      b.coordinates[Math.floor(b.coordinates.length * 0.45)][1]) /
-      2,
-  ];
-  state.map.flyTo({ center: mid, zoom: 15.15, pitch: 66, bearing: 198, duration: 1600 });
-}
-
 function drawElevation(trail) {
   const svg = $("elev-chart");
   const coords = trail.coordinates;
@@ -561,6 +597,7 @@ function drawElevation(trail) {
 
 function openTrailCard(trail) {
   $("trail-card").hidden = false;
+  document.body.classList.add("trail-open");
   $("trail-badge").textContent = trail.difficultyLabel;
   $("trail-badge").className = `diff-pill diff-${trail.difficulty}`;
   $("trail-name").textContent = trail.name;
@@ -569,6 +606,7 @@ function openTrailCard(trail) {
   $("trail-drop").textContent = trail.climb ? `${trail.dropM} m upp` : `${trail.dropM} m`;
   $("trail-ele").textContent = `${trail.startEle}–${trail.endEle} m`;
   $("start-tour-btn").hidden = trail.climb;
+  $("pov-btn").hidden = !POV_VIDEOS[trail.id];
   drawElevation(trail);
 }
 
@@ -588,6 +626,7 @@ function flyToTrail(trail) {
 function selectTrail(id, fly) {
   const trail = trailById(id);
   if (!trail) return;
+  stopOrbit();
   state.selectedId = id;
   setHighlight(id);
   openTrailCard(trail);
@@ -600,6 +639,7 @@ function selectTrail(id, fly) {
 
 function closeTrailCard() {
   $("trail-card").hidden = true;
+  document.body.classList.remove("trail-open");
   state.selectedId = null;
   setHighlight(null);
 }
@@ -627,15 +667,17 @@ function renderTrailList() {
 function renderTours() {
   const list = $("tour-list");
   list.innerHTML = "";
-  TOUR_IDS.forEach((id) => {
-    const trail = trailById(id);
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "tour-item";
-    btn.innerHTML = `<span class="diff-dot diff-${trail.difficulty}"></span><span><strong>${trail.name}</strong><br><small>Följ spåret nerför berget</small></span><span>▶</span>`;
-    btn.addEventListener("click", () => startTour(trail.id));
-    list.appendChild(btn);
-  });
+  state.data.trails
+    .filter((trail) => !trail.climb)
+    .forEach((trail) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tour-item";
+      const pov = POV_VIDEOS[trail.id] ? " · POV-video" : "";
+      btn.innerHTML = `<span class="diff-dot diff-${trail.difficulty}"></span><span><strong>${trail.name}</strong><br><small>Följ spåret nerför berget${pov}</small></span><span>▶</span>`;
+      btn.addEventListener("click", () => startTour(trail.id));
+      list.appendChild(btn);
+    });
 }
 
 function renderLayers() {
@@ -648,25 +690,10 @@ function renderLayers() {
     list.appendChild(row);
   });
   list.querySelectorAll("input").forEach((input) => {
-    input.addEventListener("change", async () => {
+    input.addEventListener("change", () => {
       state.layers[input.dataset.layer] = input.checked;
-      if (input.dataset.layer === "slope" && input.checked) await ensureSlopeLayer();
       applyLayerVisibility();
     });
-  });
-}
-
-function renderPresets() {
-  const wrap = $("preset-carousel");
-  wrap.innerHTML = "";
-  PRESETS.forEach((preset) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "preset-card";
-    btn.dataset.id = preset.id;
-    btn.innerHTML = `<img src="${preset.img}" alt="" loading="lazy" decoding="async" /><span>${preset.label}</span>`;
-    btn.addEventListener("click", () => flyPreset(preset.id));
-    wrap.appendChild(btn);
   });
 }
 
@@ -687,146 +714,223 @@ function openPanel(name) {
   }
 }
 
+function youtubeWatchUrl(video) {
+  return `https://www.youtube.com/watch?v=${video.id}&t=${video.start}s`;
+}
+
+function youtubeEmbedUrl(video) {
+  return `https://www.youtube.com/embed/${video.id}?start=${video.start}&rel=0&playsinline=1`;
+}
+
+function openPov(trailId) {
+  const trail = trailById(trailId);
+  const video = POV_VIDEOS[trailId];
+  if (!trail || !video) return;
+  state.povTrailId = trailId;
+  $("pov-panel").hidden = false;
+  $("pov-title").textContent = `${trail.name} · POV`;
+  $("pov-sub").textContent = "Riktig åktur från YouTube";
+  $("pov-youtube").href = youtubeWatchUrl(video);
+  const wrap = $("pov-frame-wrap");
+  wrap.innerHTML = "";
+  const iframe = document.createElement("iframe");
+  iframe.src = youtubeEmbedUrl(video);
+  iframe.title = `POV-video: ${trail.name}`;
+  iframe.allow = "accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen";
+  iframe.allowFullscreen = true;
+  iframe.referrerPolicy = "strict-origin-when-cross-origin";
+  iframe.style.opacity = "0";
+  iframe.addEventListener("load", () => {
+    iframe.style.opacity = "1";
+  });
+  wrap.style.backgroundImage = `url("https://i.ytimg.com/vi/${video.id}/hqdefault.jpg")`;
+  wrap.appendChild(iframe);
+}
+
+function closePov() {
+  state.povTrailId = null;
+  $("pov-panel").hidden = true;
+  $("pov-panel").classList.remove("expanded");
+  $("pov-expand").textContent = "Expandera";
+  $("pov-frame-wrap").innerHTML = "";
+  $("pov-frame-wrap").style.backgroundImage = "";
+}
+
+function collapseAttribution() {
+  const attrib = document.querySelector(".maplibregl-ctrl-attrib");
+  if (!attrib) return;
+  attrib.classList.remove("maplibregl-compact-show");
+  attrib.removeAttribute("open");
+}
+
+function setMapLocked(locked) {
+  const map = state.map;
+  if (!map) return;
+  ["dragPan", "scrollZoom", "boxZoom", "dragRotate", "keyboard", "doubleClickZoom", "touchZoomRotate"].forEach((name) => {
+    if (locked) map[name].disable();
+    else map[name].enable();
+  });
+}
+
+function updateRotateButton() {
+  const btn = $("rotate-view-btn");
+  const active = !!state.orbit;
+  btn.classList.toggle("active", active);
+  btn.setAttribute("aria-pressed", active ? "true" : "false");
+  $("rotate-view-label").textContent = active ? "Stoppa rotation" : "Rotera vy";
+  btn.setAttribute("aria-label", active ? "Stoppa rotation" : "Rotera vy");
+}
+
+function stopOrbit() {
+  if (state.orbit?.raf) cancelAnimationFrame(state.orbit.raf);
+  state.orbit = null;
+  updateRotateButton();
+}
+
+function tickOrbit(now) {
+  if (!state.orbit || !state.map) return;
+  const elapsed = Math.max(0, (now - state.orbit.started) / 1000);
+  const bearing = (state.orbit.startBearing + elapsed * 14 + 360) % 360;
+  const pitchEase = Math.min(1, elapsed / 0.7);
+  const pitch = state.orbit.startPitch + (58 - state.orbit.startPitch) * pitchEase;
+  state.orbit.last = now;
+  state.map.jumpTo({ bearing, pitch });
+  state.orbit.raf = requestAnimationFrame(tickOrbit);
+}
+
+function toggleOrbit() {
+  if (!state.map || state.tour) return;
+  if (state.orbit) {
+    stopOrbit();
+    return;
+  }
+  if (!state.is3d) setTerrainEnabled(true);
+  const now = performance.now();
+  state.orbit = {
+    started: now,
+    last: now,
+    startBearing: state.map.getBearing(),
+    startPitch: state.map.getPitch(),
+    raf: 0,
+  };
+  updateRotateButton();
+  state.orbit.raf = requestAnimationFrame(tickOrbit);
+}
+
+function formatTourDistance(meters) {
+  if (meters >= 1000) return `${(meters / 1000).toFixed(2).replace(".", ",")} km`;
+  return `${Math.round(meters)} m`;
+}
+
+function tourZoom() {
+  return window.innerWidth < 820 ? 14.72 : 14.95;
+}
+
+function tourCameraOptions(tour) {
+  const rider = tourPoint(tour.path, tour.dist);
+  const ahead = tourPoint(tour.path, Math.min(tour.path.total, tour.dist + 42));
+  const terrain = state.map.queryTerrainElevation([ahead[0], ahead[1]]);
+  const options = {
+    center: [ahead[0], ahead[1]],
+    zoom: tourZoom(),
+    pitch: 58,
+    bearing: tour.bearing,
+  };
+  if (terrain != null && terrain > 1) options.elevation = terrain;
+  return { rider, ahead, options };
+}
+
+function renderTourFrame() {
+  const tour = state.tour;
+  if (!tour || !state.map) return;
+  const { rider, options } = tourCameraOptions(tour);
+  tour.bearing = lerpAngle(tour.bearing, tourHeading(tour.path, tour.dist), 0.08);
+  options.bearing = tour.bearing;
+  tour.rider.setLngLat([rider[0], rider[1]]);
+  if (!tour.intro) state.map.jumpTo(options);
+  const progress = tour.dist / tour.path.total;
+  $("tour-progress").value = String(Math.round(progress * 1000));
+  $("tour-sub").textContent = `${formatTourDistance(tour.dist)} · ${Math.round(rider[2])} m · ${Math.round(progress * 100)} %`;
+}
+
 function startTour(id) {
   const trail = trailById(id);
   if (!trail) return;
+  stopOrbit();
   stopTour(false);
   closePanels();
   closeTrailCard();
+  closePov();
   if (!state.is3d) setTerrainEnabled(true);
+  setMapLocked(true);
   document.body.classList.add("touring");
   $("tour-bar").hidden = false;
   $("tour-title").textContent = trail.name;
-  $("tour-sub").textContent = "3D-tur längs spåret";
   $("tour-pause").textContent = "Paus";
-  const duration = Math.max(14000, trail.lengthKm * 9000);
+  $("tour-pov").hidden = !POV_VIDEOS[trail.id];
+  document.querySelectorAll(".tour-speeds button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.speed === "1");
+  });
+  const path = buildTourPath(trail.coordinates);
+  const start = tourPoint(path, 0);
+  const riderEl = document.createElement("div");
+  riderEl.className = "tour-rider";
+  const rider = new Marker({ element: riderEl, anchor: "center" }).setLngLat([start[0], start[1]]).addTo(state.map);
+  state.selectedId = trail.id;
+  setHighlight(trail.id);
   state.tour = {
     trail,
-    duration,
-    started: performance.now(),
-    pausedAt: 0,
+    path,
+    dist: 0,
+    speed: 1,
     paused: false,
-    elapsed: 0,
+    lastNow: performance.now(),
+    bearing: tourHeading(path, 0),
+    rider,
+    raf: 0,
+    intro: true,
   };
-  requestAnimationFrame(tickTour);
+  renderTourFrame();
+  const tourRef = state.tour;
+  const { options } = tourCameraOptions(tourRef);
+  state.map.easeTo({ ...options, duration: 800, essential: true });
+  const beginFollow = () => {
+    if (state.tour !== tourRef || !state.tour.intro) return;
+    state.tour.intro = false;
+    state.tour.lastNow = performance.now();
+    state.tour.raf = requestAnimationFrame(tickTour);
+  };
+  state.map.once("moveend", beginFollow);
+  window.setTimeout(beginFollow, 1200);
 }
 
 function tickTour(now) {
   const tour = state.tour;
   if (!tour) return;
-  if (!tour.paused) tour.elapsed = now - tour.started;
-  const t = Math.min(1, tour.elapsed / tour.duration);
-  const p = interpolateLine(tour.trail.coordinates, t);
-  const look = interpolateLine(tour.trail.coordinates, Math.min(1, t + 0.04));
-  state.map.jumpTo({
-    center: [p[0], p[1]],
-    zoom: 15.7,
-    pitch: 68,
-    bearing: bearing(p, look),
-  });
-  $("tour-sub").textContent = `${Math.round(t * 100)} % · ${Math.round(p[2])} m`;
-  if (t >= 1) {
-    stopTour(true);
-    return;
+  const dt = Math.min(0.05, (now - tour.lastNow) / 1000);
+  tour.lastNow = now;
+  if (!tour.paused && !tour.intro) {
+    tour.dist = Math.min(tour.path.total, tour.dist + TOUR_SPEED_MPS * tour.speed * dt);
+  }
+  renderTourFrame();
+  if (tour.dist >= tour.path.total) {
+    tour.paused = true;
+    $("tour-pause").textContent = "Spela";
   }
   tour.raf = requestAnimationFrame(tickTour);
 }
 
 function stopTour(restore) {
   if (state.tour?.raf) cancelAnimationFrame(state.tour.raf);
+  state.tour?.rider?.remove();
   state.tour = null;
+  state.map?.stop();
   document.body.classList.remove("touring");
   $("tour-bar").hidden = true;
+  setMapLocked(false);
+  setHighlight(null);
+  state.selectedId = null;
   if (restore) flyHome();
-}
-
-async function ensureSlopeLayer() {
-  const map = state.map;
-  if (map.getSource("slope")) return;
-  const z = 14;
-  const tiles = [
-    [8787, 5070],
-    [8788, 5070],
-    [8787, 5071],
-    [8788, 5071],
-  ];
-  const size = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = size * 2;
-  canvas.height = size * 2;
-  const ctx = canvas.getContext("2d");
-  const elev = new Float32Array(canvas.width * canvas.height);
-
-  const loadTile = (x, y) =>
-    new Promise((resolve, reject) => {
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => resolve(img);
-      img.onerror = reject;
-      img.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
-    });
-
-  try {
-    for (const [x, y] of tiles) {
-      const img = await loadTile(x, y);
-      const ox = (x - 8787) * size;
-      const oy = (y - 5070) * size;
-      ctx.drawImage(img, ox, oy);
-    }
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    for (let i = 0; i < elev.length; i++) {
-      const r = data[i * 4];
-      const g = data[i * 4 + 1];
-      const b = data[i * 4 + 2];
-      elev[i] = r * 256 + g + b / 256 - 32768;
-    }
-    const out = ctx.createImageData(canvas.width, canvas.height);
-    const metersPerPx = 7.4;
-    for (let y = 1; y < canvas.height - 1; y++) {
-      for (let x = 1; x < canvas.width - 1; x++) {
-        const i = y * canvas.width + x;
-        const dzdx = (elev[i + 1] - elev[i - 1]) / (2 * metersPerPx);
-        const dzdy = (elev[i + canvas.width] - elev[i - canvas.width]) / (2 * metersPerPx);
-        const slope = Math.atan(Math.sqrt(dzdx * dzdx + dzdy * dzdy)) * (180 / Math.PI);
-        const t = Math.max(0, Math.min(1, slope / 28));
-        const r = Math.round(34 + t * 200);
-        const g = Math.round(197 - t * 150);
-        const b = Math.round(94 - t * 70);
-        out.data[i * 4] = r;
-        out.data[i * 4 + 1] = g;
-        out.data[i * 4 + 2] = b;
-        out.data[i * 4 + 3] = Math.round(40 + t * 140);
-      }
-    }
-    ctx.putImageData(out, 0, 0);
-    const west = (8787 / 2 ** z) * 360 - 180;
-    const east = (8789 / 2 ** z) * 360 - 180;
-    const n = Math.PI - (2 * Math.PI * 5070) / 2 ** z;
-    const s = Math.PI - (2 * Math.PI * 5072) / 2 ** z;
-    const north = (180 / Math.PI) * Math.atan(Math.sinh(n));
-    const south = (180 / Math.PI) * Math.atan(Math.sinh(s));
-    map.addSource("slope", {
-      type: "image",
-      url: canvas.toDataURL("image/png"),
-      coordinates: [
-        [west, north],
-        [east, north],
-        [east, south],
-        [west, south],
-      ],
-    });
-    map.addLayer(
-      {
-        id: "slope-layer",
-        type: "raster",
-        source: "slope",
-        paint: { "raster-opacity": 0.72, "raster-fade-duration": 0 },
-      },
-      "lifts-casing",
-    );
-  } catch (err) {
-    console.warn("Kunde inte bygga lutningslager", err);
-  }
 }
 
 function startWind() {
@@ -909,18 +1013,38 @@ function bindUi() {
   $("start-tour-btn").addEventListener("click", () => {
     if (state.selectedId) startTour(state.selectedId);
   });
+  $("pov-btn").addEventListener("click", () => {
+    if (state.selectedId) openPov(state.selectedId);
+  });
+  $("pov-close").addEventListener("click", closePov);
+  $("pov-expand").addEventListener("click", () => {
+    const expanded = $("pov-panel").classList.toggle("expanded");
+    $("pov-expand").textContent = expanded ? "Förminska" : "Expandera";
+  });
+  $("rotate-view-btn").addEventListener("click", toggleOrbit);
   $("btn-recenter").addEventListener("click", () => {
+    stopOrbit();
     if (state.map) flyHome();
   });
   $("btn-2d3d").addEventListener("click", () => {
     if (!state.map) return;
+    stopOrbit();
     const next = !state.is3d;
     setTerrainEnabled(next);
     state.map.easeTo({ pitch: next ? 62 : 0, bearing: next ? state.map.getBearing() : 0, duration: 800 });
   });
-  $("btn-compass").addEventListener("click", () => state.map?.easeTo({ bearing: 0, duration: 600 }));
-  $("btn-zoom-in").addEventListener("click", () => state.map?.zoomIn());
-  $("btn-zoom-out").addEventListener("click", () => state.map?.zoomOut());
+  $("btn-compass").addEventListener("click", () => {
+    stopOrbit();
+    state.map?.easeTo({ bearing: 0, duration: 600 });
+  });
+  $("btn-zoom-in").addEventListener("click", () => {
+    stopOrbit();
+    state.map?.zoomIn();
+  });
+  $("btn-zoom-out").addEventListener("click", () => {
+    stopOrbit();
+    state.map?.zoomOut();
+  });
   $("mood-day").addEventListener("click", () => {
     state.evening = false;
     $("mood-day").classList.add("active");
@@ -945,22 +1069,43 @@ function bindUi() {
   });
   $("tour-pause").addEventListener("click", () => {
     if (!state.tour) return;
+    if (state.tour.dist >= state.tour.path.total) state.tour.dist = 0;
     state.tour.paused = !state.tour.paused;
-    if (state.tour.paused) {
-      state.tour.pausedAt = performance.now();
-      $("tour-pause").textContent = "Spela";
-    } else {
-      state.tour.started += performance.now() - state.tour.pausedAt;
-      $("tour-pause").textContent = "Paus";
-    }
+    state.tour.lastNow = performance.now();
+    $("tour-pause").textContent = state.tour.paused ? "Spela" : "Paus";
   });
   $("tour-exit").addEventListener("click", () => stopTour(true));
+  $("tour-pov").addEventListener("click", () => {
+    if (!state.tour) return;
+    if (state.povTrailId === state.tour.trail.id && !$("pov-panel").hidden) closePov();
+    else openPov(state.tour.trail.id);
+  });
+  $("tour-progress").addEventListener("input", (e) => {
+    if (!state.tour) return;
+    if (state.tour.intro) {
+      state.map.stop();
+      state.tour.intro = false;
+      state.tour.raf = requestAnimationFrame(tickTour);
+    }
+    state.tour.dist = (Number(e.target.value) / 1000) * state.tour.path.total;
+    state.tour.paused = true;
+    state.tour.lastNow = performance.now();
+    $("tour-pause").textContent = "Spela";
+    renderTourFrame();
+  });
+  document.querySelector(".tour-speeds").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-speed]");
+    if (!btn || !state.tour) return;
+    state.tour.speed = Number(btn.dataset.speed);
+    document.querySelectorAll(".tour-speeds button").forEach((el) => el.classList.toggle("active", el === btn));
+  });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (state.tour) stopTour(true);
       else {
         closePanels();
         closeTrailCard();
+        closePov();
       }
     }
   });
@@ -1041,9 +1186,11 @@ async function init() {
     else failLoader("Kartan kunde inte laddas. Ladda om sidan.");
   }, 4500);
 
-  map.on("rotate", () => {
+  const syncCompass = () => {
     $("compass-needle").style.transform = `rotate(${-map.getBearing()}deg)`;
-  });
+  };
+  map.on("rotate", syncCompass);
+  syncCompass();
 
   map.on("error", (event) => {
     console.warn("Kartfel", event?.error || event);
@@ -1051,6 +1198,7 @@ async function init() {
 
   map.on("style.load", () => {
     dismissLoader();
+    collapseAttribution();
   });
 
   map.on("load", async () => {
@@ -1060,11 +1208,11 @@ async function init() {
       renderTrailList();
       renderTours();
       renderLayers();
-      renderPresets();
       addSourcesAndLayers();
       addMarkers();
       applyLayerVisibility();
       applyMood();
+      collapseAttribution();
       dismissLoader();
     } catch (err) {
       console.error(err);
@@ -1074,7 +1222,21 @@ async function init() {
     }
   });
 
+  map.on("dragstart", () => stopOrbit());
+  map.getCanvas().addEventListener("pointerdown", () => stopOrbit());
+  map.getCanvas().addEventListener("wheel", () => stopOrbit(), { passive: true });
+  map.on("rotatestart", (e) => {
+    if (e.originalEvent) stopOrbit();
+  });
+  map.on("pitchstart", (e) => {
+    if (e.originalEvent) stopOrbit();
+  });
+  map.on("zoomstart", (e) => {
+    if (e.originalEvent) stopOrbit();
+  });
+
   map.on("mousemove", "trails-hit", (e) => {
+    if (state.tour) return;
     map.getCanvas().style.cursor = "pointer";
     const id = e.features?.[0]?.properties?.id;
     if (id && id !== state.hoverId) {
@@ -1083,11 +1245,13 @@ async function init() {
     }
   });
   map.on("mouseleave", "trails-hit", () => {
+    if (state.tour) return;
     map.getCanvas().style.cursor = "";
     state.hoverId = null;
     setHighlight(state.selectedId);
   });
   map.on("click", "trails-hit", (e) => {
+    if (state.tour) return;
     const id = e.features?.[0]?.properties?.id;
     if (id) selectTrail(id, true);
   });

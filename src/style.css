@@ -119,10 +119,10 @@ body {
 .side-panel,
 .trail-card,
 .map-controls button,
-.preset-card,
 .tour-bar {
   background: var(--glass);
   backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   box-shadow: var(--shadow);
   border: 1px solid rgba(255, 255, 255, 0.7);
 }
@@ -163,6 +163,7 @@ body {
   padding: 12px 14px;
   display: grid;
   gap: 10px;
+  background: var(--glass-strong);
 }
 
 .weather-now {
@@ -208,7 +209,9 @@ body {
 .close-btn,
 .chip,
 .primary-btn,
+.secondary-btn,
 .tour-bar button,
+.pov-panel button,
 .seg button,
 .map-controls button {
   font: inherit;
@@ -382,10 +385,6 @@ body {
 .layer-swatch.labels {
   background: #1e3a8a;
 }
-.layer-swatch.slope {
-  background: linear-gradient(90deg, #22c55e, #f59e0b, #dc2626);
-}
-
 .layer-row,
 .toggle-row {
   display: flex;
@@ -479,11 +478,12 @@ body {
 .trail-card {
   position: absolute;
   left: 14px;
-  bottom: calc(118px + var(--safe-bottom));
+  bottom: calc(78px + var(--safe-bottom));
   z-index: 11;
   width: min(340px, calc(100vw - 28px));
   border-radius: 24px;
   padding: 16px;
+  background: var(--glass-strong);
 }
 
 .trail-card .close-btn {
@@ -556,56 +556,69 @@ body {
   transition: transform 0.15s linear;
 }
 
-.preset-carousel {
+.rotate-view-btn {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: calc(12px + var(--safe-bottom));
-  z-index: 8;
+  left: 50%;
+  bottom: calc(18px + var(--safe-bottom));
+  transform: translateX(-50%);
+  z-index: 10;
   display: flex;
-  gap: 10px;
-  overflow-x: auto;
-  padding: 0 14px 4px;
-  scrollbar-width: none;
-}
-
-.preset-carousel::-webkit-scrollbar {
-  display: none;
-}
-
-.preset-card {
-  flex: 0 0 118px;
-  height: 86px;
-  border-radius: 16px;
-  overflow: hidden;
-  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 148px;
+  min-height: 48px;
+  padding: 12px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 999px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow);
+  color: #0f172a;
+  font: inherit;
+  font-weight: 700;
   cursor: pointer;
-  padding: 0;
-  border: 2px solid transparent;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.preset-card img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.rotate-view-btn.active {
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.55), var(--shadow);
+}
+
+.rotate-view-ico {
+  width: 18px;
+  height: 18px;
   display: block;
 }
 
-.preset-card span {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 16px 8px 6px;
-  color: white;
-  font-size: 11px;
-  font-weight: 700;
-  background: linear-gradient(transparent, rgba(15, 23, 42, 0.78));
-  text-align: left;
+.rotate-view-btn.active .rotate-view-ico {
+  animation: spin 1.6s linear infinite;
 }
 
-.preset-card.active {
-  border-color: #fb923c;
+.trail-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.secondary-btn {
+  width: 100%;
+  border-radius: 14px;
+  padding: 11px 12px;
+  background: #ecfdf5;
+  color: #14532d;
+  font-weight: 700;
+}
+
+.tour-bar,
+.pov-panel {
+  background: var(--glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow);
+  border: 1px solid rgba(255, 255, 255, 0.7);
 }
 
 .tour-bar {
@@ -614,14 +627,33 @@ body {
   bottom: calc(18px + var(--safe-bottom));
   transform: translateX(-50%);
   z-index: 14;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px 10px 16px;
-  border-radius: 999px;
+  display: grid;
+  gap: 8px;
+  width: min(560px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border-radius: 22px;
 }
 
-.tour-bar button {
+.tour-bar-top,
+.tour-bar-actions,
+.pov-head,
+.pov-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tour-speeds {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.tour-bar button,
+.pov-panel button {
   padding: 8px 12px;
   border-radius: 999px;
   background: #0f172a;
@@ -629,9 +661,103 @@ body {
   font-weight: 700;
 }
 
-.tour-bar #tour-exit {
+.tour-speeds button {
+  background: transparent;
+  color: #0f172a;
+  padding: 6px 9px;
+}
+
+.tour-speeds button.active {
+  background: #0f172a;
+  color: white;
+}
+
+.tour-bar #tour-exit,
+.pov-panel #pov-close {
   background: #e2e8f0;
   color: #0f172a;
+}
+
+.tour-progress-wrap input {
+  width: 100%;
+  accent-color: #f97316;
+}
+
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-bottom-right {
+  bottom: 64px;
+}
+
+.pov-panel {
+  position: absolute;
+  right: 14px;
+  bottom: calc(88px + var(--safe-bottom));
+  z-index: 15;
+  width: min(360px, calc(100vw - 28px));
+  border-radius: 20px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.pov-panel.expanded {
+  width: min(640px, calc(100vw - 28px));
+}
+
+.pov-head > div {
+  min-width: 0;
+}
+
+.pov-head strong,
+.pov-head span {
+  display: block;
+}
+
+.pov-head span,
+.pov-youtube {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pov-frame-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0f172a center / cover no-repeat;
+}
+
+.pov-frame-wrap iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  transition: opacity 0.2s ease;
+}
+
+.pov-youtube {
+  font-weight: 700;
+  color: #14532d;
+}
+
+.tour-rider {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f97316;
+  border: 3px solid white;
+  box-shadow: 0 0 0 7px rgba(249, 115, 22, 0.28), 0 0 18px rgba(249, 115, 22, 0.85);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
 }
 
 .trail-badge,
@@ -712,12 +838,16 @@ body.touring .top-nav,
 body.touring .side-panel,
 body.touring .trail-card,
 body.touring .map-controls,
-body.touring .preset-carousel,
+body.touring .rotate-view-btn,
 body.touring .trail-badge,
 body.touring .peak-label,
 body.touring .poi-pin,
 body.touring .lift-chair {
   display: none !important;
+}
+
+body.touring .pov-panel {
+  bottom: calc(168px + var(--safe-bottom));
 }
 
 body.evening .brand-pill,
@@ -726,8 +856,9 @@ body.evening .top-nav,
 body.evening .side-panel,
 body.evening .trail-card,
 body.evening .map-controls button,
-body.evening .preset-card,
-body.evening .tour-bar {
+body.evening .rotate-view-btn,
+body.evening .tour-bar,
+body.evening .pov-panel {
   background: rgba(15, 23, 42, 0.78);
   color: #f8fafc;
   border-color: rgba(255, 255, 255, 0.08);
@@ -784,7 +915,7 @@ body.evening .close-btn {
 
   .top-nav {
     top: auto;
-    bottom: calc(108px + var(--safe-bottom));
+    bottom: calc(12px + var(--safe-bottom));
     left: 10px;
     right: 10px;
     justify-content: space-between;
@@ -807,7 +938,7 @@ body.evening .close-btn {
 
   .side-panel {
     top: auto;
-    bottom: calc(158px + var(--safe-bottom));
+    bottom: calc(128px + var(--safe-bottom));
     left: 10px;
     right: 10px;
     width: auto;
@@ -818,7 +949,26 @@ body.evening .close-btn {
     left: 10px;
     right: 10px;
     width: auto;
-    bottom: calc(158px + var(--safe-bottom));
+    bottom: calc(128px + var(--safe-bottom));
+    max-height: calc(100dvh - 196px - var(--safe-top) - var(--safe-bottom));
+    overflow: auto;
+  }
+
+  body.trail-open .weather-card {
+    display: none;
+  }
+
+  .rotate-view-btn {
+    bottom: calc(68px + var(--safe-bottom));
+  }
+
+  .maplibregl-ctrl-attrib.maplibregl-compact {
+    background: rgba(255, 255, 255, 0.82);
+  }
+
+  .maplibregl-ctrl-bottom-left,
+  .maplibregl-ctrl-bottom-right {
+    bottom: 118px;
   }
 
   .map-controls {
@@ -832,9 +982,32 @@ body.evening .close-btn {
     height: 38px;
   }
 
-  .preset-card {
-    flex-basis: 104px;
-    height: 76px;
+  .tour-bar {
+    width: calc(100vw - 20px);
+    bottom: calc(12px + var(--safe-bottom));
+  }
+
+  .pov-panel,
+  .pov-panel.expanded {
+    top: calc(12px + var(--safe-top));
+    left: 10px;
+    right: 10px;
+    width: auto;
+    bottom: auto;
+  }
+
+  body.touring .pov-panel,
+  body.touring .pov-panel.expanded {
+    top: auto;
+    bottom: calc(168px + var(--safe-bottom));
+  }
+
+  .pov-panel:not(.expanded) .pov-frame-wrap {
+    aspect-ratio: 16 / 7;
+  }
+
+  .trail-actions {
+    grid-template-columns: 1fr;
   }
 }
 
